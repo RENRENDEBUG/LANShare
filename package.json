@@ -1,0 +1,29 @@
+{
+  "name": "lanshare",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LANShare - Local Network File Transfer. Share Files. No Limits.",
+  "license": "MIT",
+  "packageManager": "pnpm@11.8.0",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @lanshare/shared build && concurrently -k -n server,web -c cyan,magenta \"pnpm --filter @lanshare/server dev\" \"pnpm --filter @lanshare/web dev\"",
+    "dev:server": "pnpm --filter @lanshare/shared build && pnpm --filter @lanshare/server dev",
+    "dev:web": "pnpm --filter @lanshare/web dev",
+    "build": "pnpm -r build",
+    "start": "node apps/server/dist/index.js",
+    "typecheck": "pnpm --filter @lanshare/shared build && pnpm -r typecheck",
+    "test": "pnpm --filter @lanshare/shared build && pnpm --filter @lanshare/server test && pnpm --filter @lanshare/web test",
+    "test:e2e": "pnpm --filter @lanshare/web test:e2e",
+    "test:all": "pnpm test && pnpm test:e2e",
+    "cert": "node scripts/generate-cert.mjs",
+    "clean": "node scripts/clean.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "9.1.2",
+    "selfsigned": "3.0.1",
+    "typescript": "5.8.3"
+  }
+}
