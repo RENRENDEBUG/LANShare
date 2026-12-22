@@ -163,7 +163,7 @@ The script includes `localhost`, `127.0.0.1` and the host's private IPv4 address
 ### Resume behaviour
 
 - **Relay uploads:** each 4 MiB chunk has a SHA-256 checksum; server records completed chunk indexes. On retry/resume, the browser asks for missing chunks and re-sends only those. Chunk requests are attempted up to 3 times with short backoff; after that the task becomes retryable. If the WebSocket reconnects, network-failed relay tasks resume automatically once. Cancelled/expired/server-rejected transfers do not auto-retry.
-- **P2P:** pause/resume keeps the established channel; if the DataChannel fails, LANShare automatically falls back to relay (from the start). Direct P2P resume after a disconnect is not implemented.
+- **P2P:** pause/resume keeps the established channel. If the DataChannel or PeerConnection fails mid-transfer, LANShare closes the broken transport and tries **one automatic reconnect** after ~350 ms. The sender asks the receiver for its per-file received chunk count (`p2p:resume-state`) and continues from that verified prefix, preserving files that were already completed. This is verified in Chrome E2E by force-closing the first channel after 15 chunks; the history still records `P2P Direct`. If the reconnect/resume fails, LANShare falls back to the centre server (uploading from the start). Reconnect/resume only applies within the same page session; reloading the page discards in-memory P2P state and uses the relay path. No endless retries.
 
 ### Browser download note
 

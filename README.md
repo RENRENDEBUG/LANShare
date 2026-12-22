@@ -31,7 +31,7 @@ LANShare 是一个开源、免费、无需注册、无需云端存储的跨设�
 - **混合传输架构**：真实的 WebRTC DataChannel P2P 直连 + 真实的 HTTP Streaming 中心服务回退；界面按实际路径显示 `P2P Direct` 或 `Relay / Local Server`。
 - **自动传输调度**：检查双方 WebRTC 能力与首选项；P2P 失败（构造/协商/超时/连接断开/通道错误）后自动切换到中心服务。
 - **分块与背压**：P2P 使用 64 KiB 分块、CRC-32 校验和 `bufferedAmount` 背压；中心服务使用 4 MiB 分块、SHA-256 校验和按位点写入。
-- **断点续传**：中心服务记录已完成分块，重试时只补传缺失分块；网络恢复后自动续传一次。支持暂停、继续、取消和失败重试。
+- **断点续传**：中心服务记录已完成分块，重试时只补传缺失分块；P2P 断线后自动重连一次，并按接收方已校验的分块前缀续传，重连仍失败才自动回退中心服务。支持暂停、继续、取消和失败重试。
 - **文件接收授权**：接收方必须接受或拒绝请求；支持全局“自动接受”（默认关闭，仅主机可改）。手机/电脑通过浏览器下载机制保存文件。
 - **真实设备发现**：mDNS（`_lanshare._tcp`）+ UDP 广播 + 主机手动输入 IP；在线/离线自动更新，WebSocket 实时推送。
 - **二维码配对**：二维码仅包含服务地址、设备标识、临时配对令牌和有效期；令牌 5 分钟内有效且只能使用一次，不包含长期访问密钥。
@@ -206,6 +206,7 @@ pnpm test:e2e        # Playwright 真实 Chrome 浏览器测试（自动启动�
 - **服务端**：认证/配对/角色/速率限制/LAN 防护、分块上传与 SHA-256 校验、**丢块后断点续传**、流式下载与 Range、取消/清理、并发与存储上限、恶意文件名、WebSocket 鉴权、WebRTC 信令路由、mDNS 与 UDP 真实发现、手动 IP。
 - **浏览器 E2E（真实 Chrome）**：
   - 两个 Chrome 上下文之间通过真实 **WebRTC DataChannel** 传输 6 MB+ 文件，校验下载内容逐字节一致；
+  - **P2P 断线重连续传**：在传输途中强制关闭首条 DataChannel（第 15 个分块后），校验新建了第二个 PeerConnection、接收方分块前缀续传成功、最终历史仍记录为 `P2P Direct` 而没有回退中心服务；
   - 注入 WebRTC 构造失败后自动回退中心服务，通过真实 HTTP 分块上传/签名下载传输 9 MB+ 文件；
   - 中心服务上传的 **暂停/继续**、**失败重试续传**、**取消**；
   - 首页/导航/GitHub 待配置提示/二维码配对弹窗/Ctrl+K 搜索/设置保存与设备改名；
@@ -235,6 +236,7 @@ pnpm test:e2e        # Playwright 真实 Chrome 浏览器测试（自动启动�
 - 真实二维码/配对码配对（5 分钟一次性令牌）与主机初始管理员码；
 - 真实中心服务传输：4 MiB 分块 SHA-256 校验、完成/下载、跨分块断点续传、Range 流式下载、失败/取消/过期清理；
 - 真实 WebRTC DataChannel 分块传输、CRC-32 校验、背压、暂停/继续/取消、接收方授权；
+- **P2P 断线自动重连一次 + 按接收方已校验分块续传**（同一页面会话内；E2E 已用强制关闭 DataChannel 验证），重连仍失败时自动回退中心服务；
 - P2P 初始化/连接失败后的自动中心服务回退（E2E 已验证回退路径）；
 - 传输历史 SQLite 查询/筛选/删除/清理；
 - 访问令牌、WS 鉴权、上传鉴权、签名下载、文件名净化、路径隔离、限制与清理；
@@ -244,7 +246,7 @@ pnpm test:e2e        # Playwright 真实 Chrome 浏览器测试（自动启动�
 **未实现或未在真机验证**
 
 - **未在真实 Android/iOS 手机、真实第二台电脑上做真机验证**；本环境使用 Windows 上的 Chrome 以及 Playwright 的移动端 UA/视口模拟。Android/iOS 浏览器真机、真实同一 Wi-Fi 与手机热点互传仍需人工测试。
-- **P2P 直连断开后的分块续传未实现**：直连失败会自动回退中心服务并从头上传；中心服务上传本身支持断点续传。无法恢复时会明确显示失败/回退状态。
+- **P2P 续传的边界**：已实现同一页面会话内的一次自动重连与分块前缀续传（真实 Chrome E2E 通过强制断线验证）；连续失败会回退中心服务，未在真实路由器断网/切换网络下验证。刷新或关闭页面后不会恢复 P2P 会话（调用方会转为中心服务路径，前提是服务端批次仍可用）。
 - **跨节点传输未实现**：mDNS/UDP 发现的远程 LANShare 节点仅在设备列表中展示并可打开新标签页，不是当前服务器的传输目标；设备需要连接到同一个 LANShare 服务。代码和 UI 已明确标注该限制。
 - WebRTC 经手机信任的本地 HTTPS 证书的真实端到端尚未在真机验证；仅验证了 Chromium 忽略自签名校验时 HTTPS/WSS 与安全上下文正常。HTTP 下手机自动回退中心服务是设计行为。
 - 超大文件（数十 GB）在低内存手机上的 P2P 接收未验证；P2P 接收端需要在页面内存中组装 Blob，中心服务接收端流式写入磁盘/浏览器原生流式下载。发送端和服务端始终按块/流读取，不整体载入内存。
@@ -306,7 +308,7 @@ Files stay on the LAN by default and are not uploaded to an internet cloud. The 
 - **True hybrid transport:** real WebRTC DataChannel P2P and real HTTP Streaming relay, with the actual path shown as `P2P Direct` or `Relay / Local Server`.
 - **Smart scheduling:** checks WebRTC capability and preference on both sides; automatically switches to the local server if P2P construction, negotiation, timeout or connection/channel fails.
 - **Chunking with backpressure:** 64 KiB P2P chunks with CRC-32 and `bufferedAmount` control; 4 MiB relay chunks with SHA-256 verification and positional disk writes.
-- **Resume:** server-side completed-chunk records let retries re-send only missing chunks; network-failed relay tasks resume automatically after WebSocket reconnection. Pause, resume, cancel and retry are supported.
+- **Resume:** relay uploads re-send only missing chunks from server-side records; a dropped P2P DataChannel triggers one automatic reconnect and resumes from the receiver's verified chunk prefix before falling back to relay. Pause, resume, cancel and retry are supported.
 - **Receiver consent:** accept/reject prompt with sender, filenames and sizes; optional host-controlled auto-accept (off by default). Files are saved through the browser's download mechanism.
 - **Real discovery:** mDNS (`_lanshare._tcp`), UDP broadcast and host-only manual IP entry; online/offline updates pushed over WebSocket.
 - **QR pairing:** a one-time 5-minute code/QR containing service URL, device id, temporary token and expiry — never a long-lived access key.
@@ -423,7 +425,7 @@ pnpm build
 pnpm test:e2e      # Playwright with real Chrome; starts an isolated server on :3111
 ```
 
-Covered areas include auth/pairing/roles/LAN guard, chunk verification, missing-chunk resume, streaming/Range downloads, cancellation/cleanup, limits, malicious filenames, WebSocket auth, WebRTC signalling routing, real mDNS/UDP discovery, manual IP, real WebRTC DataChannel transfer (6 MB+), automatic relay fallback (9 MB+), pause/resume, failed-chunk retry/resume, cancel, UI/navigation/settings/search/QR modal, and mobile layout/no-overflow checks in an emulated 390×844 touch viewport.
+Covered areas include auth/pairing/roles/LAN guard, chunk verification, missing-chunk resume, streaming/Range downloads, cancellation/cleanup, limits, malicious filenames, WebSocket auth, WebRTC signalling routing, real mDNS/UDP discovery, manual IP, real WebRTC DataChannel transfer (6 MB+), **forced mid-transfer DataChannel drop → automatic P2P reconnect and chunk-prefix resume** (history remains `P2P Direct`), automatic relay fallback (9 MB+), pause/resume, failed-chunk retry/resume, cancel, UI/navigation/settings/search/QR modal, and mobile layout/no-overflow checks in an emulated 390×844 touch viewport.
 
 **The authoritative test record with exact results, environment and gaps is [docs/TESTING.md](docs/TESTING.md).** Unverified items are explicitly marked unverified; do not read them as passing.
 
@@ -440,7 +442,8 @@ See [docs/screenshots](docs/screenshots). The home, pairing modal, light/English
 - Real one-time QR/code pairing and bootstrap admin code.
 - Real centre-server relay: SHA-256 chunk upload, resumable missing chunks, streaming Range download, cancellation/expiry cleanup, retry limits.
 - Real WebRTC DataChannel P2P transfer with CRC-32, backpressure, pause/resume/cancel and recipient consent.
-- Automatic P2P → relay fallback on WebRTC failure (E2E verified).
+- **One automatic P2P reconnect with receiver chunk-prefix resume after a DataChannel drop** (E2E verified by force-closing the first channel after 15 chunks; path stayed `P2P Direct`).
+- Automatic P2P → relay fallback when WebRTC construction fails or reconnection/resume cannot recover (E2E verified).
 - SQLite history/query/filter/delete/clear; auth, WS auth, upload auth, signed downloads, filename sanitisation, path isolation, limits, rate limits.
 - Docker multi-stage build/Compose (see [docs/TESTING.md](docs/TESTING.md) for what was actually verified in this environment).
 - Local HTTPS/HSTS/WSS and certificate helper; documentation and CI workflow.
@@ -448,7 +451,7 @@ See [docs/screenshots](docs/screenshots). The home, pairing modal, light/English
 **Not implemented or not physically verified**
 
 - **No physical Android/iOS phone or second physical PC was available** in the build environment. Testing used Chrome on Windows plus Playwright's emulated mobile viewport/UA. Real Android/iOS browsers, a physical same-Wi-Fi setup, and phone-hotspot transfers still require manual verification.
-- **P2P direct chunk-level resume after a dropout is not implemented.** A dropped P2P session falls back to relay and restarts the batch. Relay uploads do resume missing chunks; unrecoverable failures are reported clearly.
+- **P2P resume boundary:** one automatic reconnect with chunk-prefix resume is implemented and verified inside a single page session by force-closing the DataChannel. Repeated failure falls back to relay; physical router disconnects / network switching were not field-tested. A page reload discards the P2P session (the sender falls back to the centre-server path when the batch is still usable).
 - **Cross-node federation is not implemented.** Remote nodes found by mDNS/UDP are shown and openable, but are not transfer targets on the current server; devices must use the same server. This is stated in the UI/docs.
 - Trusted-CA HTTPS with real phone P2P was not physically verified; Chromium HTTPS/WSS + secure context was verified with a self-signed certificate ignored for testing. Plain HTTP phone clients correctly fall back to relay.
 - Multi-gigabyte P2P receive on a low-memory phone was not verified; P2P receiving assembles a Blob in page memory while senders/servers stream chunks. Relay downloads are browser-native streams.

@@ -16,7 +16,7 @@ LANShare is free, open source (MIT) and has no accounts, ads or cloud backend. T
 - Pick an issue or propose a focused improvement, fork the repo, create a branch and open a pull request.
 - Add tests for behaviour changes. Server tests: `pnpm --filter @lanshare/server test`; web unit tests: `pnpm --filter @lanshare/web test`; browser E2E: `pnpm test:e2e`.
 - Areas that would help most:
-  - P2P DataChannel mid-transfer reconnection/resume;
+  - P2P resilience across real network switching/router drops (one auto-reconnect exists; field testing and smarter ICE restart/backoff welcome);
   - cross-node federation for discovered LANShare servers (with authentication);
   - File System Access streaming for large P2P receives on Chromium, reducing page memory use;
   - more browser coverage (Firefox, Safari/iOS, Android Chrome on physical devices);

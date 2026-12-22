@@ -815,6 +815,23 @@ export class TransferManager {
             errorCode: null,
           });
         },
+        onReconnecting: (_code, nextAttempt) => {
+          if (this.batches.get(runtime.batchId) !== runtime || runtime.aborted) return;
+          runtime.p2pOpened = false;
+          if (!runtime.paused) {
+            const activeKeys = runtime.localKeys.filter((key) => {
+              const task = useTransferStore.getState().tasks[key];
+              return task ? !isTaskTerminal(task.status) : false;
+            });
+            this.patchTasks(activeKeys, {
+              status: 'p2p_connecting',
+              speed: 0,
+              etaSeconds: null,
+              errorCode: null,
+            });
+          }
+          pushI18nToast('toast.p2pReconnecting', 'warning', { attempt: nextAttempt });
+        },
         onProgress: (transferId, bytes) => {
           const index = runtime.transferIds.indexOf(transferId);
           if (index < 0) return;

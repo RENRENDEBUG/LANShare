@@ -28,7 +28,7 @@ Automated tests start their own server on `127.0.0.1:3111` with a fresh temporar
 | `pnpm typecheck` | **Pass** — shared, server, web (`tsc --noEmit` strict) |
 | `pnpm test` | **Pass** — 6 server test files / **31 tests**, 2 web unit files / **10 tests** |
 | `pnpm build` | **Pass** — shared, server bundle, web production bundle (Vite 6.3.5) |
-| `pnpm test:e2e` | **Pass** — 4 Playwright files / **8 tests** (39.8s in the final run) |
+| `pnpm test:e2e` | **Pass** — 4 Playwright files / **9 tests** (43.8s in the final run) |
 | `pnpm cert --out .tmp/certs` | **Pass** — certificate with CN + SAN for localhost, 127.0.0.1 and three host LAN IPv4 addresses |
 | HTTPS smoke (`apps/web/scripts/https-check.mjs`) | **Pass** — `secureContext: true`, WS/WSS connected, zero page/console errors |
 | `docker build -f docker/Dockerfile -t lanshare:1.0.0 .` | **Pass** after final code (multi-stage build, better-sqlite3 compiled in build stage, runtime non-root) |
@@ -52,18 +52,19 @@ Test files under `apps/server/test`:
 - i18n: zh/en key sets identical, non-empty strings, interpolation in both languages, unknown placeholders preserved.
 - File helpers: extension detection, visual categories, MB formatting.
 
-### Playwright E2E — 8 tests (real Chrome)
+### Playwright E2E — 9 tests (real Chrome)
 
 `pnpm test:e2e` starts `apps/web/scripts/e2e-server.mjs` (port 3111, fresh `.tmp/e2e-data`, discovery/UDP/mDNS disabled, STUN empty, GitHub URL empty).
 
 1. **P2P DataChannel transfer (6 MiB + 1234 bytes)**: sender context selects the receiver's real device id, attaches file, sends; receiver accepts; real RTCPeerConnection/DataChannel; receiver download event fires; saved bytes equal original; sender and receiver history tables show `P2P Direct`, `Completed`/`Received`; no console/page errors.
-2. **Automatic relay fallback (9 MiB + 7 bytes / 3 chunks)**: sender's `RTCPeerConnection` constructor is replaced with a throwing class, so both sides advertise WebRTC and P2P is scheduled; construction fails, Transfer Manager automatically sends mode `relay`, the UI shows the fallback toast, the 3-chunk upload completes via HTTP, the signed browser download's bytes equal the original, and history shows `Relay / Local Server` + `Completed`.
-3. **Pause/resume relay (9 MiB + 7 bytes)**: each chunk request artificially delayed 900 ms; Pause click shows `Paused` and holds; Resume completes; download bytes equal original; at least 3 chunk requests observed.
-4. **Chunk-failure retry/resume (9 MiB + 7 bytes)**: chunk requests aborted by route interception; after 3 bounded attempts (~2.5 s) the task becomes retryable failed on Home; injection turned off and Retry clicked; missing chunks resume via upload-status; download bytes equal original; history shows relay mode. Browser errors from the deliberately aborted requests are filtered; no other errors.
-5. **Cancel relay upload (9 MiB + 7 bytes)**: delayed chunks; Cancel removes the task from Home; SQLite history row shows `Cancelled`.
-6. **UI, navigation, search, QR, GitHub pending**: home heading and device count, pending GitHub card click shows a toast without navigating/fabricating a repo, QR modal obtains a real one-time code (`XXXX-XXXX-XXXX`) and draws an SVG, Ctrl+K opens search and finds the real current device, closes with Escape, sidebar navigates all seven pages.
-7. **Settings**: theme Light/Dark changes `html` class, language 简体中文/English switches UI text, device rename persists through WebSocket and appears on Home, host server-name change saves through PATCH and persists after navigating away/back; no browser errors.
-8. **Mobile layout**: iPhone UA + 390×844 touch viewport; all seven routes render with a bottom navigation bar; `scrollWidth <= innerWidth` on every route; drawer opens from the header and navigates to Transfer History; drawer closes after navigation; no console/page errors.
+2. **P2P reconnect + chunk-prefix resume (6 MiB + 1234 bytes)**: the sender's `RTCDataChannel.createDataChannel` is wrapped so the first DataChannel is force-closed after 15 binary chunks (later channels are untouched). Page instrumentation asserts `closes >= 1`, `binaryChunks >= 15` and `created >= 2` (a second PeerConnection). The receiver keeps its verified chunk arrays, reports them via `p2p:resume-state`, the sender resumes from that exact prefix, the resulting file is byte-identical to the source, and history records **`P2P Direct` with zero `Relay / Local Server` rows** — proving the fallback was not used.
+3. **Automatic relay fallback (9 MiB + 7 bytes / 3 chunks)**: sender's `RTCPeerConnection` constructor is replaced with a throwing class, so both sides advertise WebRTC and P2P is scheduled; construction fails (non-recoverable code, no reconnect), Transfer Manager automatically sends mode `relay`, the UI shows the fallback toast, the 3-chunk upload completes via HTTP, the signed browser download's bytes equal the original, and history shows `Relay / Local Server` + `Completed`.
+4. **Pause/resume relay (9 MiB + 7 bytes)**: each chunk request artificially delayed 900 ms; Pause click shows `Paused` and holds; Resume completes; download bytes equal original; at least 3 chunk requests observed.
+5. **Chunk-failure retry/resume (9 MiB + 7 bytes)**: chunk requests aborted by route interception; after 3 bounded attempts (~2.5 s) the task becomes retryable failed on Home; injection turned off and Retry clicked; missing chunks resume via upload-status; download bytes equal original; history shows relay mode. Browser errors from the deliberately aborted requests are filtered; no other errors.
+6. **Cancel relay upload (9 MiB + 7 bytes)**: delayed chunks; Cancel removes the task from Home; SQLite history row shows `Cancelled`.
+7. **UI, navigation, search, QR, GitHub pending**: home heading and device count, pending GitHub card click shows a toast without navigating/fabricating a repo, QR modal obtains a real one-time code (`XXXX-XXXX-XXXX`) and draws an SVG, Ctrl+K opens search and finds the real current device, closes with Escape, sidebar navigates all seven pages.
+8. **Settings**: theme Light/Dark changes `html` class, language 简体中文/English switches UI text, device rename persists through WebSocket and appears on Home, host server-name change saves through PATCH and persists after navigating away/back; no browser errors.
+9. **Mobile layout**: iPhone UA + 390×844 touch viewport; all seven routes render with a bottom navigation bar; `scrollWidth <= innerWidth` on every route; drawer opens from the header and navigates to Transfer History; drawer closes after navigation; no console/page errors.
 
 ### HTTPS smoke
 
@@ -93,17 +94,17 @@ Test files under `apps/server/test`:
 | 4 | Computer ↔ computer transfer | **Verified at browser level; not across two physical PCs** | Two independent Chrome contexts on one host; P2P and relay tests. No second physical computer available. |
 | 5 | Same Wi-Fi environment | **Partially verified** | mDNS/UDP discovery tested between two LANShare server processes using real LAN interfaces on this Windows host; actual cross-device Wi-Fi data transfer not physically tested. |
 | 6 | Phone hotspot environment | **Not verified** | No hotspot device setup. Discovery may be limited by client isolation; relay via common server URL is the fallback. |
-| 7 | WebRTC direct | **Verified** | Real WebRTC DataChannel transfer of a 6 MiB+ file with byte-level verification in Chrome; HTTPS/WSS secure-context smoke passed. Phone-origin trusted HTTPS not physically verified. |
+| 7 | WebRTC direct | **Verified** | Real WebRTC DataChannel transfer of a 6 MiB+ file with byte-level verification in Chrome, plus a forced mid-transfer DataChannel drop that reconnected (second PeerConnection) and resumed from the receiver's chunk prefix without leaving P2P. HTTPS/WSS secure-context smoke passed. Phone-origin trusted HTTPS not physically verified. |
 | 8 | Fallback after WebRTC failure | **Verified** | P2P constructed and failed, automatic switch to relay, 9 MiB multi-chunk upload/download verified with real HTTP and a browser download; history shows `Relay / Local Server`. |
 | 9 | Large file transfer | **Partially verified (multi-chunk, not multi-GB)** | 6 MiB P2P, 9 MiB relay, 8 MiB server integration (out-of-order/missing chunk), plus 6-9 MiB browser tests. No multi-GB or low-memory phone test. |
-| 10 | Interruption and resume | **Verified for relay; not for P2P direct** | Server test simulates interruption by omitting a chunk then resuming; browser pause/resume, chunk-failure retry/resume, and cancel pass. Physical network cut and P2P DataChannel reconnect/resume were not tested and P2P direct resume is **not implemented**; P2P failure falls back to relay. |
+| 10 | Interruption and resume | **Verified for relay and for one P2P reconnect (simulated drop); not field-tested** | Server test simulates interruption by omitting a chunk then resuming; browser pause/resume, chunk-failure retry/resume and cancel pass. P2P E2E force-closes the first DataChannel after 15 chunks; the sender creates a second PeerConnection, receives `p2p:resume-state`, resumes from the receiver's verified prefix and finishes as `P2P Direct`. A real router disconnect/network switch and page reload during P2P were not field-tested; after one failed reconnect LANShare falls back to relay. |
 | 11 | Unauthorized device connection | **Verified** | Server tests: pairing required, bad/replayed/mismatched tokens, WS pre-auth rejection, role restrictions, upload/download auth, public-IP rejection. Real Chrome via Docker also exercised the pairing gate + guest bootstrap and QR flow. |
 | 12 | Malicious filename handling | **Verified** | Path traversal, reserved Windows names, control/bidi chars, overlong names; relay test stores `../../evil.jpg` as `evil.jpg` under a UUID path and downloads it with safe `Content-Disposition`. |
 
 ## 4. Not verified / known limitations (repeat of README)
 
 - Physical Android/iOS, a second physical PC, hotspot, and same-Wi-Fi phone transfer.
-- P2P direct reconnection/resume mid-transfer (automatic relay fallback exists).
+- P2P reconnect/resume across a real router drop, network switch or page reload. One automatic in-session reconnect with receiver chunk-prefix resume is implemented and verified by force-closing the DataChannel; repeated failure falls back to relay.
 - Cross-node transfers between independently running LANShare servers.
 - Trusted-CA HTTPS P2P on a real phone (mkcert steps documented; self-signed HTTPS smoke only).
 - Multi-GB files, low-memory P2P receive.

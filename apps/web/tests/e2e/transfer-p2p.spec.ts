@@ -131,3 +131,102 @@ test('falls back to the local server automatically when WebRTC fails, resuming a
   expectNoBrowserErrors(sender);
   expectNoBrowserErrors(receiver);
 });
+
+test('automatically reconnects a dropped DataChannel and resumes P2P from the receiver chunk prefix', async ({ browser }) => {
+  test.setTimeout(120_000);
+  // The first DataChannel is closed after 15 binary chunks, mid-file. A successful test
+  // must stay on P2P after reconnecting, not fall back to the relay path.
+  const sender = await openClient(browser, {
+    initScript: () => {
+      const OriginalPeerConnection = window.RTCPeerConnection;
+      const stats = { created: 0, binaryChunks: 0, closes: 0 };
+      let glitchUsed = false;
+      Object.defineProperty(window, '__lanshareP2PTest', { configurable: true, value: stats });
+      class GlitchyPeerConnection extends OriginalPeerConnection {
+        constructor(...args: ConstructorParameters<typeof OriginalPeerConnection>) {
+          super(...args);
+          stats.created += 1;
+        }
+
+        override createDataChannel(label: string, dataChannelDict?: RTCDataChannelInit): RTCDataChannel {
+          const dc = super.createDataChannel(label, dataChannelDict);
+          if (glitchUsed) return dc;
+          const originalSend = dc.send as (data: unknown) => void;
+          let binaryChunks = 0;
+          dc.send = ((data: unknown) => {
+            originalSend.call(dc, data);
+            if (!glitchUsed && data instanceof ArrayBuffer) {
+              binaryChunks += 1;
+              stats.binaryChunks = binaryChunks;
+              if (binaryChunks >= 15) {
+                glitchUsed = true;
+                window.setTimeout(() => {
+                  try {
+                    stats.closes += 1;
+                    dc.close();
+                  } catch {
+                    // ignore
+                  }
+                }, 40);
+              }
+            }
+          }) as RTCDataChannel['send'];
+          return dc;
+        }
+      }
+      Object.defineProperty(window, 'RTCPeerConnection', {
+        configurable: true,
+        writable: true,
+        value: GlitchyPeerConnection,
+      });
+    },
+  });
+  const receiver = await openClient(browser);
+  contexts.push(sender.context, receiver.context);
+  clients.push(sender, receiver);
+
+  await sender.page.goto(`/send?device=${encodeURIComponent(receiver.deviceId)}`, { waitUntil: 'domcontentloaded' });
+  const recipient = sender.page.getByLabel('Recipient', { exact: true });
+  await expect(recipient.locator(`option[value="${receiver.deviceId}"]`)).toHaveCount(1, { timeout: 20_000 });
+  await expect(recipient).toHaveValue(receiver.deviceId);
+
+  const payload = makeTestBuffer(6 * 1024 * 1024 + 1234, 55);
+  await sender.page.locator('input[type=file]').setInputFiles({
+    name: 'p2p-reconnect.bin',
+    mimeType: 'application/octet-stream',
+    buffer: payload,
+  });
+  const downloadPromise = receiver.page.waitForEvent('download', { timeout: 60_000 });
+  await sender.page.getByRole('button', { name: /Send 1 files?/i }).click();
+
+  const receiverDialog = receiver.page.getByRole('dialog');
+  await expect(receiverDialog).toBeVisible({ timeout: 20_000 });
+  await receiverDialog.getByRole('button', { name: 'Accept', exact: true }).click();
+
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('p2p-reconnect.bin');
+  const received = await readFile((await download.path())!);
+  expect(received.length).toBe(payload.length);
+  expect(received.equals(payload)).toBe(true);
+
+  // Instrumentation proves a second PeerConnection was created after the injected drop.
+  const stats = await sender.page.evaluate(
+    () =>
+      (window as unknown as { __lanshareP2PTest?: { created: number; binaryChunks: number; closes: number } })
+        .__lanshareP2PTest,
+  );
+  expect(stats?.closes).toBeGreaterThanOrEqual(1);
+  expect(stats?.binaryChunks).toBeGreaterThanOrEqual(15);
+  expect(stats?.created).toBeGreaterThanOrEqual(2);
+
+  await sender.page.goto('/history', { waitUntil: 'domcontentloaded' });
+  const table = sender.page.getByRole('table');
+  await expect(table.getByText('p2p-reconnect.bin')).toBeVisible({ timeout: 20_000 });
+  // If reconnection/resume had failed, the recorded path would be "Relay / Local Server".
+  await expect(table.getByText('P2P Direct').first()).toBeVisible();
+  await expect(table.getByText('Relay / Local Server')).toHaveCount(0);
+  await expect(table.getByText('Completed').first()).toBeVisible();
+
+  expectNoBrowserErrors(sender);
+  expectNoBrowserErrors(receiver);
+});
